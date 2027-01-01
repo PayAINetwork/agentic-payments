@@ -1,4 +1,9 @@
-import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import {
+  decodePaymentRequiredHeader,
+  decodePaymentResponseHeader,
+  encodePaymentResponseHeader,
+  encodePaymentSignatureHeader,
+} from "@x402/core/http";
 import { describe, expect, it, vi } from "vitest";
 import { USDC as BUILT_IN_USDC, USDT as BUILT_IN_USDT } from "../assets.js";
 import type { CustomAssetDef, ResolvedX402Config } from "../types.js";
@@ -454,5 +459,86 @@ describe("x402 adapter — verifyAndSettle requirements validation", () => {
     const adapter = createX402Adapter(CONFIG, { facilitator: stubFacilitator() });
     const result = await adapter.verifyAndSettle("not-a-real-header", ctx);
     expect(result.status).toBe(402);
+  });
+});
+
+describe("x402 adapter — signed receipts", () => {
+  const PAYER = "0x2222222222222222222222222222222222222222";
+  const SETTLED = {
+    success: true,
+    payer: PAYER,
+    transaction: "0xabc",
+    network: "eip155:84532" as const,
+  };
+  const RECEIPT = { format: "jws" as const, signature: "a.b.c" };
+  type SignReceipt = NonNullable<ResolvedX402Config["signReceipt"]>;
+
+  /** Verify a payment, then settle it with the given facilitator answer. */
+  async function settle(signReceipt?: SignReceipt, settled: object = SETTLED) {
+    const adapter = createX402Adapter(signReceipt ? { ...CONFIG, signReceipt } : CONFIG, {
+      facilitator: {
+        ...stubFacilitator(),
+        verify: async () => ({ isValid: true, payer: PAYER }),
+        settle: async () => settled,
+      } as CreateX402AdapterDeps["facilitator"],
+    });
+    const ctx = buildContext();
+    const offer = decodePaymentRequiredHeader(
+      requirePaymentRequired(await adapter.generateChallenge(ctx)),
+    );
+    const result = await adapter.verifyAndSettle(
+      encodePaymentSignatureHeader({ x402Version: 2, accepted: offer.accepts[0], payload: {} }),
+      ctx,
+    );
+    if (result.status !== 200) throw new Error("Expected the payment to verify");
+    const response = await result.settleAndReceipt(new Response("paid content"));
+    expect(await response.text()).toBe("paid content");
+    return response.headers.get("PAYMENT-RESPONSE") as string;
+  }
+
+  it("leaves PAYMENT-RESPONSE unchanged when receipts are off", async () => {
+    expect(await settle()).toBe(encodePaymentResponseHeader(SETTLED));
+  });
+
+  it("puts the receipt where the offer-receipt extension defines it", async () => {
+    const signReceipt = vi.fn<SignReceipt>(() => RECEIPT);
+    const settled = { ...SETTLED, extensions: { other: { info: {} } } };
+    const header = await settle(signReceipt, settled);
+    const { extensions, ...rest } = decodePaymentResponseHeader(header);
+    expect(rest).toEqual(SETTLED);
+    expect(extensions?.other).toEqual({ info: {} });
+    expect(extensions?.["offer-receipt"]).toMatchObject({
+      info: { receipt: RECEIPT },
+      schema: { required: ["receipt"] },
+    });
+    expect(signReceipt).toHaveBeenCalledWith({
+      network: "eip155:84532",
+      url: "/weather",
+      payer: PAYER,
+      transaction: "0xabc",
+    });
+  });
+
+  it("uses the verified payer when the settle response has none", async () => {
+    const signReceipt = vi.fn<SignReceipt>(() => RECEIPT);
+    await settle(signReceipt, { ...SETTLED, payer: undefined });
+    expect(signReceipt.mock.calls[0][0].payer).toBe(PAYER);
+  });
+
+  it("signs nothing when settlement fails", async () => {
+    const signReceipt = vi.fn<SignReceipt>(() => RECEIPT);
+    const failed = { ...SETTLED, success: false, errorReason: "insufficient_funds" };
+    await expect(settle(signReceipt, failed)).rejects.toThrow("insufficient_funds");
+    expect(signReceipt).not.toHaveBeenCalled();
+  });
+
+  it("still delivers the paid response when signing fails", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const header = await settle(() => {
+      throw new Error("key unavailable");
+    });
+    expect(header).toBe(encodePaymentResponseHeader(SETTLED));
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
   });
 });

@@ -9,6 +9,22 @@ import type { ProcessResult200, ProcessResult402, ResolvedX402Config } from "../
 import { getAssetNetworkInfo, toAtomicUnits } from "../utils.js";
 import type { ChallengeContext, ProtocolAdapter } from "./types.js";
 
+type SettleResponse = Awaited<ReturnType<HTTPFacilitatorClient["settle"]>>;
+
+/** JSON Schema of the `offer-receipt` extension data, as in section 6.7 of its spec. */
+const RECEIPT_SCHEMA = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  type: "object",
+  properties: {
+    receipt: {
+      type: "object",
+      properties: { format: { type: "string", const: "jws" }, signature: { type: "string" } },
+      required: ["format", "signature"],
+    },
+  },
+  required: ["receipt"],
+};
+
 interface AcceptsEntry {
   scheme: string;
   network: `${string}:${string}`;
@@ -221,6 +237,35 @@ export function createX402Adapter(
         } as ProcessResult402;
       }
 
+      /**
+       * Add a signed receipt when receipts are on. The payment has settled by
+       * now, so a signing problem is logged and the buyer still gets the
+       * response they paid for.
+       */
+      const addReceipt = (settlement: SettleResponse): SettleResponse => {
+        if (!config.signReceipt) return settlement;
+        try {
+          const payer = settlement.payer || verifyResponse.payer;
+          if (!payer) throw new Error("the facilitator did not name the payer");
+          const receipt = config.signReceipt({
+            network: requirements.network,
+            url: ctx.request.url,
+            payer,
+            transaction: settlement.transaction,
+          });
+          return {
+            ...settlement,
+            extensions: {
+              ...settlement.extensions,
+              "offer-receipt": { info: { receipt }, schema: RECEIPT_SCHEMA },
+            },
+          };
+        } catch (err) {
+          console.error("[@payai/agentic-payments] Could not sign receipt:", err);
+          return settlement;
+        }
+      };
+
       // Return result with deferred settlement
       // x402 settles AFTER the handler succeeds (response buffering)
       return {
@@ -253,7 +298,7 @@ export function createX402Adapter(
 
           // Clone response and add settlement header
           const headers = new Headers(response.headers);
-          headers.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(settleResponse));
+          headers.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(addReceipt(settleResponse)));
 
           return new Response(response.body, {
             status: response.status,

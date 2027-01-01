@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     index: "src/index.ts",
     "middleware/express": "src/middleware/express.ts",
+    receipts: "src/receipts.ts",
   },
   format: ["esm"],
   dts: true,

@@ -110,6 +110,57 @@ See [`examples/typescript/.env.example`](examples/typescript/.env.example) for a
 - **Response buffering for x402** — the middleware buffers `writeHead`/`write`/`end`/`flushHeaders` while the handler runs, so settlement happens only after a successful response (≥400s skip settlement). Same pattern as the reference `@x402/core/express` middleware.
 - **Auto-managed MPP secret** — if you don't provide one, the SDK generates a 32-byte HMAC key and persists it to `.payai/mpp-secret` (`mode 0o600`), alongside an auto-written `.payai/.gitignore` so it can't be committed.
 
+## Signed receipts (x402)
+
+Off by default. With `x402.receipts` set, each settled x402 payment returns a receipt signed by your server, which the buyer can keep and check later without calling you.
+
+```ts
+agentPayments({
+  // payTo, endpoints, ...
+  x402: {
+    receipts: {
+      baseUrl: "https://api.example.com", // public URL of this API
+      kid: "did:web:api.example.com#receipts-1", // where buyers find the public key
+      privateKey: process.env.RECEIPT_PRIVATE_KEY!, // ML-DSA-65, PEM; not your wallet key
+      // includeTransaction: true, // default false, for privacy
+    },
+  },
+});
+```
+
+The receipt follows the JWS format of the x402 [`offer-receipt` extension](https://github.com/x402-foundation/x402/blob/main/specs/extensions/extension-offer-and-receipt.md) and sits in `PAYMENT-RESPONSE` under `extensions["offer-receipt"].info.receipt`. It names the paid URL with its query string, the network, the payer and the time. It is signed with ML-DSA-65, a post-quantum signature that the extension [does not list yet](https://github.com/x402-foundation/x402/pull/4599), so buyers need a verifier that knows it, such as the one below.
+
+Before turning it on:
+
+- Signing and verifying need **Node.js 24.7 or later**. On an older version, every request through the middleware fails with a `ConfigError`, before any payment is taken.
+- `PAYMENT-RESPONSE` grows to about **7 KB**. A reverse proxy with a smaller header buffer can answer 502 after the payment has settled. For nginx, set `proxy_buffer_size 16k;` and `proxy_buffers 8 16k;`.
+- MPP payments are not affected. They keep the `Payment-Receipt` header that MPP defines.
+
+Create a key, and publish the public part (last line of the output) in the DID document that `kid` points to:
+
+```bash
+node -e 'const k = crypto.generateKeyPairSync("ml-dsa-65"); console.log(k.privateKey.export({ type: "pkcs8", format: "pem" }) + JSON.stringify(k.publicKey.export({ format: "jwk" })))'
+```
+
+A buyer checks the receipt like this:
+
+```js
+import { decodePaymentResponseHeader } from "@x402/core/http";
+import { verifyReceipt } from "@payai/agentic-payments/receipts";
+
+const settlement = decodePaymentResponseHeader(response.headers.get("PAYMENT-RESPONSE"));
+const { receipt } = settlement.extensions["offer-receipt"].info;
+
+// Throws unless this server's key signed the receipt. Take the key from a
+// source you trust for the server, never from the receipt.
+const paid = verifyReceipt(receipt, { kid: "did:web:api.example.com#receipts-1", publicKey });
+
+// Then compare it with your own payment.
+if (paid.resourceUrl !== requestedUrl || paid.payer !== myAddress) {
+  throw new Error("Receipt is for another payment");
+}
+```
+
 ## BNB Smart Chain (BSC)
 
 BSC mainnet (`eip155:56`) supports x402 v2 `exact` payments using Permit2. Both Binance-Peg USDC (`0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d`) and USDT (`0x55d398326f99059fF775485246999027B3197955`) have **18 decimals**. They are distinct from native USDC on other networks. Select `networks: ["eip155:56"]`, `live: true`, and `assets: ["USDC", "USDT"]` with your EVM `payTo` address.

@@ -10,6 +10,7 @@ import {
   X402_SUPPORTED_NETWORKS,
 } from "./assets.js";
 import { ConfigError } from "./errors.js";
+import { createReceiptSigner } from "./receipts.js";
 import type {
   AgentPaymentsConfig,
   CustomAssetDef,
@@ -99,6 +100,7 @@ export async function resolveConfig(config: AgentPaymentsConfig): Promise<Resolv
       supportedNetworks: config.x402?.networks ?? [
         ...X402_SUPPORTED_NETWORKS[testnet ? "testnet" : "mainnet"],
       ],
+      ...(config.x402?.receipts && { signReceipt: createReceiptSigner(config.x402.receipts) }),
     };
   }
 

@@ -13,6 +13,10 @@
     "./express": {
       "types": "./dist/middleware/express.d.ts",
       "default": "./dist/middleware/express.js"
+    },
+    "./receipts": {
+      "types": "./dist/receipts.d.ts",
+      "default": "./dist/receipts.js"
     }
   },
   "files": [
