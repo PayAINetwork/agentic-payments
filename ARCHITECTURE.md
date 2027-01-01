@@ -80,6 +80,8 @@ The adapter filters `ctx.networks` against `config.supportedNetworks` before emi
 
 EIP-3009 `accepts` entries include `extra: { name, version }` sourced from the per-network asset metadata. Permit2 entries use `extra: { assetTransferMethod: "permit2" }` instead. BNB Smart Chain (BSC, chains 56 and 97) is restricted to exact Permit2 payments; up-to and batch entries are omitted.
 
+With `x402.receipts` configured, `settleAndReceipt` also signs a receipt (`src/receipts.ts`) after the facilitator reports success and adds it to `PAYMENT-RESPONSE` as the x402 `offer-receipt` extension. The payment has settled at that point, so a signing error is logged and the response is still delivered. The signed URL starts with the configured `baseUrl`, because the request's host is chosen by the client.
+
 **MPP adapter** (`protocols/mpp.ts`) wraps `mppx/server`. Tempo payments settle on-chain **before** the client sends the credential, so `verifyAndSettle` performs the full verification path (HMAC check, expiry, on-chain transaction check via mppx's `compose()(req)`) and the returned `settleAndReceipt` simply attaches the `Payment-Receipt` header — no additional network call needed.
 
 The adapter parses `chainId` explicitly from the CAIP-2 network identifier (`eip155:42431` → `42431`) and passes it to mppx per-request; without this, mppx's internal client resolution would fall back to Tempo mainnet even when `live: false`.

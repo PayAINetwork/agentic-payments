@@ -4,6 +4,8 @@
  * See PLAN.md at repo root for full design rationale.
  */
 
+import type { ReceiptSigner } from "./receipts.js";
+
 export type Protocol = "x402" | "mpp";
 
 // --- Request context for dynamic pricing / payTo ---
@@ -276,6 +278,8 @@ export interface AgentPaymentsConfig {
     facilitatorUrl?: string;
     networks?: string[];
     scheme?: string;
+    /** Sign a receipt for each settled x402 payment. Off unless set. */
+    receipts?: ReceiptConfig;
   };
 
   /** MPP-specific config. */
@@ -287,6 +291,26 @@ export interface AgentPaymentsConfig {
 
   /** Lifecycle hooks for the payment flow. */
   hooks?: Hooks;
+}
+
+/**
+ * Signed receipts for x402 payments, in the format of the x402
+ * `offer-receipt` extension. Signed with ML-DSA-65, which needs
+ * Node.js 24.7 or later.
+ */
+export interface ReceiptConfig {
+  /**
+   * Public URL of this API, e.g. `"https://api.example.com"`. Receipts name
+   * the paid URL as `baseUrl` + request path. Set here because the `Host`
+   * header is chosen by the client.
+   */
+  baseUrl: string;
+  /** Id of the signing key, a DID URL such as `"did:web:api.example.com#receipts-1"`. */
+  kid: string;
+  /** ML-DSA-65 private key in PEM format. Keep it separate from your wallet key. */
+  privateKey: string;
+  /** Name the payment transaction in the receipt. Default: false, for privacy. */
+  includeTransaction?: boolean;
 }
 
 // --- Internal resolved config ---
@@ -332,6 +356,8 @@ export interface ResolvedX402Config {
    *  ctx.networks so we don't emit challenges for chains the facilitator
    *  can't handle (e.g. Tempo, which is MPP-only). */
   supportedNetworks: string[];
+  /** Only set when `x402.receipts` is configured. */
+  signReceipt?: ReceiptSigner;
 }
 
 export interface ResolvedMppConfig {

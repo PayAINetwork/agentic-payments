@@ -15,5 +15,6 @@ export type {
   ProcessResult200,
   ProcessResult402,
   Protocol,
+  ReceiptConfig,
   RequestContext,
 } from "./types.js";
